@@ -1,4 +1,4 @@
-import praw
+import argparse
 import os
 import itertools
 import datetime
@@ -6,16 +6,18 @@ import time
 import json, gzip, re, hashlib, tempfile, shutil
 
 from pathlib import Path
-from dotenv import load_dotenv
 
 
-load_dotenv()
+def make_reddit():
+    import praw
+    from dotenv import load_dotenv
 
-reddit = praw.Reddit(
-    client_id=os.getenv("REDDIT_CLIENT_ID"),
-    client_secret=os.getenv("REDDIT_CLIENT_SECRET"),
-    user_agent=os.getenv("REDDIT_USER_AGENT")
-)
+    load_dotenv()
+    return praw.Reddit(
+        client_id=os.getenv("REDDIT_CLIENT_ID"),
+        client_secret=os.getenv("REDDIT_CLIENT_SECRET"),
+        user_agent=os.getenv("REDDIT_USER_AGENT")
+    )
 
 
 SUBS = "Parenting+Mommit+Daddit+NewParents+ChildSafety+BabyBumps+Nanny+Daycare+AskParents+BeyondTheBump"
@@ -37,7 +39,7 @@ def build_query(event, age):
     negatives = " ".join(f'-{w}' for w in EXCLUDES)
     return f'{core} {filters} {negatives}'
 
-def search_terms(subs, events, ages, limit_per_query=10, cutoff_date="2025-11-01"):
+def search_terms(reddit, subs, events, ages, limit_per_query=100, cutoff_date="2020-01-01", sleep=1.1):
     cutoff_ts = datetime.datetime.fromisoformat(cutoff_date).timestamp()
     seen_ids = set()
     sub = reddit.subreddit(subs)
@@ -63,7 +65,7 @@ def search_terms(subs, events, ages, limit_per_query=10, cutoff_date="2025-11-01
                     "matched_age": age
                 }
         # Be nice to the API if you’re doing lots of queries
-        time.sleep(1.1)
+        time.sleep(sleep)
 
 # ------------ minimal privacy scrub (best-effort, not perfect) ------------
 _EMAIL_RE = re.compile(r'\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b', re.I)
@@ -125,16 +127,53 @@ def append_jsonl_gz(record: dict, out_path: str):
             shutil.copyfileobj(fin, fout)
         Path(tmp_name).unlink(missing_ok=True)
 
-# ------------ choose an output file name ------------
-RUN_STAMP = datetime.datetime.utcnow().strftime("%Y%m%d")
-OUTFILE = f"data/raw/reddit_child_injury_{RUN_STAMP}.jsonl.gz"
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Search parenting subreddits for possible child-injury posts (every injury term x age term pair). "
+                    "The defaults are the settings of the 2025-11-12 crawl that produced the Phase 1 input."
+    )
+    ap.add_argument("--subs", default=SUBS,
+                    help="Subreddits joined with '+' (default: the ten parenting subreddits)")
+    ap.add_argument("--limit-per-query", type=int, default=100,
+                    help="Newest matching posts fetched per query (default: 100)")
+    ap.add_argument("--cutoff-date", default="2020-01-01",
+                    help="Keep posts created on or after this ISO date, local time (default: 2020-01-01)")
+    ap.add_argument("--sleep", type=float, default=1.1,
+                    help="Seconds to pause between queries (default: 1.1)")
+    ap.add_argument("--out", default=None,
+                    help="Output .jsonl.gz; default: data/raw/reddit_child_injury_<UTC YYYYMMDD>.jsonl.gz")
+    args = ap.parse_args(argv)
+    if args.limit_per_query < 1:
+        ap.error("--limit-per-query must be at least 1")
+    try:
+        datetime.date.fromisoformat(args.cutoff_date)
+    except ValueError:
+        ap.error(f"--cutoff-date must be YYYY-MM-DD, got {args.cutoff_date!r}")
+    return args
 
-# Run it (stream -> print -> append)
-saved = 0
-for i, row in enumerate(search_terms(SUBS, EVENTS, AGES, limit_per_query=10, cutoff_date="2025-11-01"), 1):
-    safe = sanitise_row(row)
-    print(i, safe["subreddit"], safe["title"], safe["selftext"][:120].replace("\n"," ") + ("..." if len(safe["selftext"]) > 120 else ""))
-    append_jsonl_gz(safe, OUTFILE)
-    saved += 1
 
-print(f"\nSaved {saved} records to {OUTFILE}")
+def main(argv=None):
+    args = parse_args(argv)
+    run_stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+    outfile = Path(args.out or f"data/raw/reddit_child_injury_{run_stamp}.jsonl.gz")
+    if outfile.exists():
+        raise SystemExit(f"{outfile} already exists; choose another --out rather than append to an earlier crawl")
+
+    print(f"subs={args.subs} limit_per_query={args.limit_per_query} cutoff_date={args.cutoff_date} "
+          f"queries={len(EVENTS) * len(AGES)} out={outfile}")
+
+    # Run it (stream -> print -> append)
+    saved = 0
+    rows = search_terms(make_reddit(), args.subs, EVENTS, AGES, limit_per_query=args.limit_per_query,
+                        cutoff_date=args.cutoff_date, sleep=args.sleep)
+    for i, row in enumerate(rows, 1):
+        safe = sanitise_row(row)
+        print(i, safe["subreddit"], safe["title"], safe["selftext"][:120].replace("\n"," ") + ("..." if len(safe["selftext"]) > 120 else ""))
+        append_jsonl_gz(safe, outfile)
+        saved += 1
+
+    print(f"\nSaved {saved} records to {outfile}")
+
+
+if __name__ == "__main__":
+    main()

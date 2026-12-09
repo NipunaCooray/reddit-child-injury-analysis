@@ -42,6 +42,8 @@ src/
     python src/search/crawler.py
     ```
 
+    The defaults (`--limit-per-query 100 --cutoff-date 2020-01-01`) are the settings of the 2025-11-12 crawl. See `python src/search/crawler.py --help` for `--subs`, `--sleep` and `--out`.
+
 5. Run the classifier:
 
     ```bash
