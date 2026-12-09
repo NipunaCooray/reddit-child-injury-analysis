@@ -19,7 +19,8 @@ two texts mean the same thing is the study lead's judgement, recorded in review_
 Quote precision and recall are word-token overlap where both coded the field with a quote:
 precision = shared / model tokens, recall = shared / human tokens, pooled over posts.
 
-Writes into reports/agreement/<sample>/ (git-ignored):
+Writes into reports/agreement/<sample>/ (git-ignored). The CSVs are UTF-8 with a BOM so Excel
+reads them correctly. A run refuses to start if review_sheet.csv there already has a verdict or note.
   summary.txt            what is printed
   field_agreement.csv    one row per field
   event_check_matrix.csv injury_event_check, human rows x model columns
@@ -90,6 +91,13 @@ def overlap(qpairs):
         shared += sum((th & tm).values()); hum += sum(th.values()); mod += sum(tm.values())
     return (shared / mod if mod else float("nan")), (shared / hum if hum else float("nan"))
 
+def rulings_in(sheet: Path) -> int:
+    """Rows of an existing review sheet with a verdict or note filled in (0 if there is no sheet)."""
+    if not sheet.is_file():
+        return 0
+    with open(sheet, newline="", encoding="utf-8-sig") as fp:
+        return sum(1 for r in csv.DictReader(fp) if (r.get("verdict") or "").strip() or (r.get("note") or "").strip())
+
 def fmt(x, d=2):
     return "" if x != x else f"{x:.{d}f}"
 
@@ -113,6 +121,10 @@ def main():
         titles = {r["id"]: r.get("title", "") for r in load_jsonl(Path(args.posts).expanduser().resolve())}
     out_dir = Path(args.outdir).expanduser().resolve() if args.outdir else repo_root / "reports" / "agreement" / args.sample
     out_dir.mkdir(parents=True, exist_ok=True)
+    ruled = rulings_in(out_dir / "review_sheet.csv")
+    if ruled:
+        raise SystemExit(f"{out_dir / 'review_sheet.csv'} has {ruled} rows with a verdict or note; "
+                         "nothing was written. Choose another --outdir, or move that sheet first.")
 
     lines = []
     def say(s=""):
@@ -149,7 +161,7 @@ def main():
     say("  human (rows) x model (columns): " + ", ".join(f"{c[:12]}" for c in cats))
     for a in cats:
         say(f"  {a:<24}" + "".join(f"{conf[(a, b)]:>6}" for b in cats))
-    with open(out_dir / "event_check_matrix.csv", "w", newline="", encoding="utf-8") as fp:
+    with open(out_dir / "event_check_matrix.csv", "w", newline="", encoding="utf-8-sig") as fp:
         w = csv.writer(fp)
         w.writerow(["human \\ model"] + cats + ["total"])
         for a in cats:
@@ -209,7 +221,7 @@ def main():
     hsp = [(get("h", i, hs)[0], get("m", i, hs)[0]) for i in fids]
     jac = [len(a & b) / len(a | b) for a, b in hsp if a | b]
     say(f"\n{hs}: exact set agreement {sum(a == b for a, b in hsp)}/{len(hsp)}, mean Jaccard where either coded {fmt(sum(jac) / len(jac) if jac else float('nan'))}")
-    with open(out_dir / "help_seeking_values.csv", "w", newline="", encoding="utf-8") as fp:
+    with open(out_dir / "help_seeking_values.csv", "w", newline="", encoding="utf-8-sig") as fp:
         w = csv.writer(fp)
         w.writerow(["value", "human", "model", "both", "agreement", "kappa", "pabak"])
         for v in VOCAB[hs]:
@@ -220,9 +232,9 @@ def main():
     ev_sheet = [{"post_id": i, "title": titles.get(i, ""), "field": AUDIT_FIELD, "type": "enum",
                  "human_value": a, "human_quote": get("h", i, AUDIT_FIELD)[1], "model_value": b, "model_quote": get("m", i, AUDIT_FIELD)[1],
                  "difference": "value", "verdict": "", "note": ""} for i, (a, b) in zip(ids, ev) if a != b]
-    with open(out_dir / "field_agreement.csv", "w", newline="", encoding="utf-8") as fp:
+    with open(out_dir / "field_agreement.csv", "w", newline="", encoding="utf-8-sig") as fp:
         w = csv.DictWriter(fp, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
-    with open(out_dir / "review_sheet.csv", "w", newline="", encoding="utf-8") as fp:
+    with open(out_dir / "review_sheet.csv", "w", newline="", encoding="utf-8-sig") as fp:
         w = csv.DictWriter(fp, fieldnames=list((ev_sheet + sheet)[0]) if ev_sheet + sheet else ["post_id"])
         w.writeheader(); w.writerows(ev_sheet + sheet)
     (out_dir / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
