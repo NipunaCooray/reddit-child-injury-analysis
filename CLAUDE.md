@@ -42,15 +42,18 @@ Parenting posts on Reddit, analysed for child injury events.
 | 2026-11-10 | **Skip rule:** in human coding, `injury_event_check` comes first, and a non-event leaves every other field `not_stated` (the app locks them). The model still codes every field. Field-level agreement covers only posts the human coding treats as events. | schema.py (`HUMAN_SKIP_VALUES`), coding app, README |
 | 2026-11-10 | **No field-by-field review in the app.** The study lead checks the coder's work outside the app (Progress → Download submitted coding), and the coder corrects it with Reopen to edit. The reference standard is the coder's final submitted coding. | HAND_REVIEW |
 | 2026-11-10 | **Deep tier: 120 posts**, stratified by Phase 1 mechanism (floor 8 per group, seed 2026), with the pilot and practice posts excluded. It is loaded in the app as sample `deeptier`, in a seeded shuffled coding order so the mechanisms are interleaved. The study lead checks the first 20–25 posts before the coder continues. | `data/interim/deeptier120_stratified_manifest.json` (`coding_order`) |
+| 2026-11-17 | **The coder's submitted coding is not final.** The study lead rules on each human–model disagreement, seeing the model output (blinding the study lead is not a priority). This replaces the 2026-11-10 "reference standard" wording. Describe the method as single-coder coding with a study-lead check, never as consensus or double coding. | HAND_REVIEW (the study guide still says the 2026-11-10 wording) |
 
 ## Current stage and next steps
 
 1. Done: the practice round (13 posts, median 19 min per post) led to schema 1.6.0, which is live in the app.
-2. **Now:** the coder codes the 120-post deep tier (sample `deeptier`) blind. The study lead checks the first 20–25 posts (Progress → Download submitted coding) before the coder continues, then checks the rest outside the app.
-3. Done 2026-11-11: the **full model run** on the 1,237 posts at 1.6.0 with `gpt-5.6-sol` (tag `sol_v16`, `data/interim/confirmed_events_n1237_extractions_sol_v16.*`; QA in `reports/extraction_qa/full_sol_v16/`). 0 parse errors, 5 posts with a violation, about US$115. The coder never sees model output.
-4. Keep the schema frozen at 1.6.0 for the whole deep tier.
-5. Compute agreement: `injury_event_check` across all 120 posts; the other fields across posts the human coding treats as events.
-6. Later: a targeted tier on `supervision_status`, `object_involved`, `mechanism_detail` and `care_pathway_outcome`.
+2. Done 2026-11-11: the **full model run** on the 1,237 posts at 1.6.0 with `gpt-5.6-sol` (tag `sol_v16`, `data/interim/confirmed_events_n1237_extractions_sol_v16.*`; QA in `reports/extraction_qa/full_sol_v16/`). 0 parse errors, 5 posts with a violation, about US$115. The coder never sees model output.
+3. Done 2026-11-17: the coder submitted all **120 deep-tier posts** blind at 1.6.0 (`data/interim/deeptier120_human_submitted_2026-11-17.json`).
+4. Done 2026-11-18: **agreement run** with `src/extract/agreement.py` (outputs in `reports/agreement/deeptier/`). `injury_event_check`, all 120 posts: 68.3% agreement, kappa 0.48 (95% CI 0.35–0.61), PABAK 0.60. In-scope event vs not: 76.7%, kappa 0.50. These are figures before the study lead's rulings.
+5. **Now:** the study lead rules on each disagreement in `reports/agreement/deeptier/review_sheet.csv` (992 rows; the `verdict` column is empty so far). Start with the 38 `injury_event_check` rows, because they decide which posts count as events for the other fields. The largest groups (coder value → model value): 13 `not_an_injury_event` → actual, 5 `near_miss` → actual, 5 `unclear` → actual.
+6. Then re-run `agreement.py` on the ruled coding, and decide whether to report agreement before rulings, after rulings, or both.
+7. Keep the schema frozen at 1.6.0 through the rulings.
+8. Later: a targeted tier on `supervision_status`, `object_involved`, `mechanism_detail` and `care_pathway_outcome`.
 
 Open: the ICECI value lists are *adapted*, not transcribed: check them against ICECI and the ICD-11 external-cause extension codes before the paper claims ICECI coding.
 
@@ -61,6 +64,8 @@ python3 -m unittest discover -s tests            # schema tests
 python3 src/extract/sample_pilot.py --help     # stratified samples (seeded)
 python3 src/extract/export_coding_app.py --posts <sample.jsonl> --sample <name>
 python3 src/extract/render_codebook_md.py      # readable codebook -> reports/codebook_<version>.md
+python3 src/extract/agreement.py --human <submitted_coding.json> --model <extractions.jsonl>   # -> reports/agreement/<sample>/
+python3 src/search/crawler.py --help           # Reddit search; defaults are the 2025-11-12 crawl settings
 cd coding_app && npm test                      # app smoke test, rules and sign-in tests on the emulators
 cd coding_app && npm run deploy                # needs firebase login
 ```
